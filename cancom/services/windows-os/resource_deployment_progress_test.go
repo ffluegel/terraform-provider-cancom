@@ -71,3 +71,43 @@ func TestResourceWindowsOSDeploymentProgress_SchemaAndCancellation(t *testing.T)
 		t.Fatalf("polling loop ignored context cancellation (took %v)", elapsed)
 	}
 }
+
+func TestResourceWindowsOSDeploymentProgress_CancelsDuringBackendErrors(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/Services" {
+			_ = json.NewEncoder(w).Encode([]client.Service{
+				{ServiceName: "managed-windows", ServiceEndpoint: client.ServiceEndpoint{Backend: srv.URL}},
+			})
+			return
+		}
+		http.Error(w, "backend unavailable", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	host := srv.URL
+	token := "tok"
+	ccp, err := client.NewClient(&host, &token, "")
+	if err != nil {
+		t.Fatalf("NewClient failed: %v", err)
+	}
+
+	r := resourceWindowsOSDeploymentProgress()
+	d := schema.TestResourceDataRaw(t, r.Schema, map[string]interface{}{
+		"deployment_id": "dep-1",
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	diags := resourceWindowsOSDeploymentProgressCreate(ctx, d, ccp)
+	elapsed := time.Since(start)
+
+	if !diags.HasError() || !strings.Contains(diags[0].Summary, context.DeadlineExceeded.Error()) {
+		t.Fatalf("expected context deadline exceeded diagnostic, got %v", diags)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("Create blocked inside status error-retry loop despite cancellation (took %v)", elapsed)
+	}
+}

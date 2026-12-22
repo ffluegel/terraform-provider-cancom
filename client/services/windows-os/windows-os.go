@@ -2,6 +2,7 @@ package client_windowsos
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -64,6 +65,10 @@ func (c *Client) CreateWindowsDeployment(windowsOSDeployment *WindowsOS_Deplyome
 
 // function to wait for succeded deployment
 func (c *Client) CreateWindowsDeploymentStatus(id string) (*WindowsOS_Deplyoment, error) {
+	return c.CreateWindowsDeploymentStatusContext(context.Background(), id)
+}
+
+func (c *Client) CreateWindowsDeploymentStatusContext(ctx context.Context, id string) (*WindowsOS_Deplyoment, error) {
 
 	errorstatus := []int{6, 5}
 	sucessstatus := []int{4}
@@ -74,7 +79,11 @@ func (c *Client) CreateWindowsDeploymentStatus(id string) (*WindowsOS_Deplyoment
 	//validation ressource. Waits until the deployment of the software has been finished.
 	//The deployment itself is run by the CANCOM Windows OS Service backend.
 	for {
-		req, err := http.NewRequest("GET", fmt.Sprintf("%s/%s/%s/status", c.HostURL, urlPath, id), nil)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
+		req, err := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("%s/%s/%s/status", c.HostURL, urlPath, id), nil)
 		if err != nil {
 			return nil, err
 		}
@@ -83,6 +92,9 @@ func (c *Client) CreateWindowsDeploymentStatus(id string) (*WindowsOS_Deplyoment
 
 		resp, err := (*client.Client)(c).DoRequest(req)
 		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			// allow timeouts because of long running queries in background
 			if os.IsTimeout(err) {
 				timeoutCount++
@@ -112,11 +124,21 @@ func (c *Client) CreateWindowsDeploymentStatus(id string) (*WindowsOS_Deplyoment
 				return &apiResultObject, nil
 			}
 		}
-		time.Sleep(30 * time.Second) // sleep for 30 seconds to aviod active waiting
+		timer := time.NewTimer(30 * time.Second) // sleep for 30 seconds to aviod active waiting
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
 	}
 }
 
 func (c *Client) GetWindowsDeploymentStatus(id string) (*WindowsOS_Deplyoment, error) {
+	return c.GetWindowsDeploymentStatusContext(context.Background(), id)
+}
+
+func (c *Client) GetWindowsDeploymentStatusContext(ctx context.Context, id string) (*WindowsOS_Deplyoment, error) {
 
 	timeoutCount := 0
 	generalErrorCount := 0
@@ -124,7 +146,11 @@ func (c *Client) GetWindowsDeploymentStatus(id string) (*WindowsOS_Deplyoment, e
 	//validation ressource. Waits until the deployment of the software has been finished.
 	//The deployment itself is run by the CANCOM Windows OS Service backend.
 	for {
-		req, err := http.NewRequest("GET", fmt.Sprintf("%s/%s/%s/status", c.HostURL, urlPath, id), nil)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
+		req, err := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("%s/%s/%s/status", c.HostURL, urlPath, id), nil)
 		if err != nil {
 			return nil, err
 		}
@@ -133,6 +159,9 @@ func (c *Client) GetWindowsDeploymentStatus(id string) (*WindowsOS_Deplyoment, e
 
 		resp, err := (*client.Client)(c).DoRequest(req)
 		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			// allow timeouts because of long running queries in background
 			if os.IsTimeout(err) {
 				timeoutCount++
@@ -157,7 +186,13 @@ func (c *Client) GetWindowsDeploymentStatus(id string) (*WindowsOS_Deplyoment, e
 			}
 			return &apiResultObject, nil
 		}
-		time.Sleep(30 * time.Second) // sleep for 30 seconds to aviod active waiting
+		timer := time.NewTimer(30 * time.Second) // sleep for 30 seconds to aviod active waiting
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
 	}
 }
 

@@ -27,6 +27,7 @@ type Client struct {
 	HostURL    string
 	HTTPClient *http.Client
 	tp         *tokenProvider
+	retryDelay func() time.Duration
 }
 
 type HTTPError struct {
@@ -242,7 +243,8 @@ func (c *Client) DoRequestWithRetry(req *http.Request, policy func(resp *http.Re
 		}
 	}
 
-	for i := 0; i < 30; i++ {
+	const maxRetryAttempts = 30
+	for i := 0; i < maxRetryAttempts; i++ {
 		req.Body = bodyGetter()
 
 		token, err := c.tp.GetToken()
@@ -263,7 +265,14 @@ func (c *Client) DoRequestWithRetry(req *http.Request, policy func(resp *http.Re
 		}
 
 		if policy(resp) {
-			timer := time.NewTimer(time.Duration(rand.Intn(16)+15) * time.Second)
+			if i == maxRetryAttempts-1 {
+				break
+			}
+			delay := time.Duration(rand.Intn(16)+15) * time.Second
+			if c.retryDelay != nil {
+				delay = c.retryDelay()
+			}
+			timer := time.NewTimer(delay)
 			select {
 			case <-req.Context().Done():
 				timer.Stop()

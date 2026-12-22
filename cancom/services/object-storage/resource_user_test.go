@@ -99,3 +99,58 @@ func TestResourceUserCRUD_WritesPermissionsStringToState(t *testing.T) {
 		t.Fatalf("Update did not persist permissions string in state: got %q", got)
 	}
 }
+
+func TestResourceUserCRUD_NilPermissionsDoesNotOverwriteStateWithNull(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/Services" {
+			_ = json.NewEncoder(w).Encode([]client.Service{
+				{ServiceName: "object-storage", ServiceEndpoint: client.ServiceEndpoint{Backend: srv.URL}},
+			})
+			return
+		}
+		// Backend omits permissions in response (Permissions == nil)
+		_ = json.NewEncoder(w).Encode(client_object_storage.User{
+			Id:          "u-2",
+			Username:    "svc-user-2",
+			Description: "desc",
+		})
+	}))
+	defer srv.Close()
+
+	host := srv.URL
+	token := "tok"
+	ccp, err := client.NewClient(&host, &token, "")
+	if err != nil {
+		t.Fatalf("NewClient failed: %v", err)
+	}
+
+	configuredPerms := `{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"}]}`
+	r := resourceUser()
+	d := schema.TestResourceDataRaw(t, r.Schema, map[string]interface{}{
+		"username":    "svc-user-2",
+		"description": "desc",
+		"permissions": configuredPerms,
+	})
+
+	if diags := resourceUserCreate(context.Background(), d, ccp); diags.HasError() {
+		t.Fatalf("Create failed: %v", diags)
+	}
+	if got := d.Get("permissions").(string); got != configuredPerms {
+		t.Fatalf("Create overwrote permissions when API returned nil: got %q, want %q", got, configuredPerms)
+	}
+
+	if diags := resourceUserUpdate(context.Background(), d, ccp); diags.HasError() {
+		t.Fatalf("Update failed: %v", diags)
+	}
+	if got := d.Get("permissions").(string); got != configuredPerms {
+		t.Fatalf("Update overwrote permissions when API returned nil: got %q, want %q", got, configuredPerms)
+	}
+
+	if diags := resourceUserRead(context.Background(), d, ccp); diags.HasError() {
+		t.Fatalf("Read failed: %v", diags)
+	}
+	if got := d.Get("permissions").(string); got != configuredPerms {
+		t.Fatalf("Read overwrote permissions when API returned nil: got %q, want %q", got, configuredPerms)
+	}
+}

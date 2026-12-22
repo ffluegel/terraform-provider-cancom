@@ -1,10 +1,13 @@
 package client_windowsos
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/cancom/terraform-provider-cancom/client"
 )
@@ -110,5 +113,55 @@ func TestUpdateWindowsOsDeployment_UsesIDAndReturnsErrors(t *testing.T) {
 	})
 	if err == nil || resp != nil {
 		t.Fatalf("expected error on role mismatch, got (%#v, %v)", resp, err)
+	}
+}
+
+func TestWindowsDeploymentStatusContext_RespectsCancellationOnErrors(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/Services" {
+			_ = json.NewEncoder(w).Encode([]client.Service{
+				{ServiceName: "managed-windows", ServiceEndpoint: client.ServiceEndpoint{Backend: srv.URL}},
+			})
+			return
+		}
+		http.Error(w, "temporary backend error", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	c := newTestClient(t, srv.URL)
+
+	for _, tc := range []struct {
+		name string
+		fn   func(context.Context) (*WindowsOS_Deplyoment, error)
+	}{
+		{
+			name: "GetWindowsDeploymentStatusContext",
+			fn: func(ctx context.Context) (*WindowsOS_Deplyoment, error) {
+				return c.GetWindowsDeploymentStatusContext(ctx, "dep-1")
+			},
+		},
+		{
+			name: "CreateWindowsDeploymentStatusContext",
+			fn: func(ctx context.Context) (*WindowsOS_Deplyoment, error) {
+				return c.CreateWindowsDeploymentStatusContext(ctx, "dep-1")
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			defer cancel()
+
+			start := time.Now()
+			_, err := tc.fn(ctx)
+			elapsed := time.Since(start)
+
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("expected context.DeadlineExceeded, got %v", err)
+			}
+			if elapsed > 2*time.Second {
+				t.Fatalf("%s ignored context cancellation on backend error (took %v)", tc.name, elapsed)
+			}
+		})
 	}
 }

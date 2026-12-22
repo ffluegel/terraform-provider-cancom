@@ -135,3 +135,31 @@ func TestResourceGatewayRead_SetsBastionLiteWindows(t *testing.T) {
 		t.Fatal("expected bastion_lite_windows to be true after Read")
 	}
 }
+
+func TestResourceGatewayDelete_UsesID(t *testing.T) {
+	var deletedPath string
+	c, cleanup := newMockCcpClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "DELETE" {
+			deletedPath = r.URL.Path
+			_ = json.NewEncoder(w).Encode(client_cmsmgw.Gateway{ID: "gw-42", State: "deleted"})
+			return
+		}
+		http.NotFound(w, r)
+	})
+	defer cleanup()
+
+	r := resourceGateway()
+	d := r.TestResourceData()
+	d.SetId("gw-42")
+
+	diags := resourceGatewayDelete(context.Background(), d, c)
+	if diags.HasError() {
+		t.Fatalf("unexpected error: %v", diags)
+	}
+	if deletedPath != "/mgw/gw-42" {
+		t.Fatalf("expected DELETE /mgw/gw-42, got %q", deletedPath)
+	}
+	if d.Id() != "" {
+		t.Fatalf("expected ID to be cleared after delete, got %q", d.Id())
+	}
+}

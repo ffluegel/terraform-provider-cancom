@@ -204,3 +204,113 @@ func TestDoRequestWithRetry_RespectsContextCancellation(t *testing.T) {
 		t.Fatalf("DoRequestWithRetry ignored context cancellation (took %v)", elapsed)
 	}
 }
+
+func TestWithToken_WithRoleClonesIAMClient(t *testing.T) {
+	origJWT := makeTestJWT(time.Now().Add(time.Hour).Unix())
+	clonedJWT := makeTestJWT(time.Now().Add(2 * time.Hour).Unix())
+
+	var mu sync.Mutex
+	assumeRoleAuths := []string{}
+	seenServiceAuth := map[string]string{}
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/Services":
+			_ = json.NewEncoder(w).Encode([]Service{
+				{ServiceName: "iam", ServiceEndpoint: ServiceEndpoint{Backend: srv.URL}},
+				{ServiceName: "dns", ServiceEndpoint: ServiceEndpoint{Backend: srv.URL}},
+			})
+		case "/v1/Services/iam":
+			_ = json.NewEncoder(w).Encode(Service{
+				ServiceName:     "iam",
+				ServiceEndpoint: ServiceEndpoint{Backend: srv.URL},
+			})
+		case "/v1/AssumeRole":
+			auth := r.Header.Get("Authorization")
+			mu.Lock()
+			assumeRoleAuths = append(assumeRoleAuths, auth)
+			mu.Unlock()
+			jwt := origJWT
+			if auth == "Bearer new-base-token" {
+				jwt = clonedJWT
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"jwt": jwt})
+		default:
+			mu.Lock()
+			seenServiceAuth[r.URL.Path] = r.Header.Get("Authorization")
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	defer srv.Close()
+
+	host := srv.URL
+	origBaseToken := "orig-base-token"
+	c, err := NewClient(&host, &origBaseToken, "crn:123::iam:role:admin")
+	if err != nil {
+		t.Fatalf("NewClient failed: %v", err)
+	}
+
+	origDNS, err := c.GetService("dns")
+	if err != nil {
+		t.Fatalf("c.GetService(dns) failed: %v", err)
+	}
+	reqOrig, _ := http.NewRequest("GET", origDNS.HostURL+"/orig", nil)
+	if _, err := origDNS.DoRequest(reqOrig); err != nil {
+		t.Fatalf("origDNS.DoRequest failed: %v", err)
+	}
+
+	cloned := c.WithToken("new-base-token")
+	clonedDNS, err := cloned.GetService("dns")
+	if err != nil {
+		t.Fatalf("cloned.GetService(dns) failed: %v", err)
+	}
+	reqCloned, _ := http.NewRequest("GET", clonedDNS.HostURL+"/cloned", nil)
+	if _, err := clonedDNS.DoRequest(reqCloned); err != nil {
+		t.Fatalf("clonedDNS.DoRequest failed: %v", err)
+	}
+
+	if seenServiceAuth["/orig"] != "Bearer "+origJWT {
+		t.Fatalf("expected original client to use origJWT, got %q", seenServiceAuth["/orig"])
+	}
+	if seenServiceAuth["/cloned"] != "Bearer "+clonedJWT {
+		t.Fatalf("expected cloned client to assume role with new base token, got %q", seenServiceAuth["/cloned"])
+	}
+	if len(assumeRoleAuths) != 2 || assumeRoleAuths[0] != "Bearer orig-base-token" || assumeRoleAuths[1] != "Bearer new-base-token" {
+		t.Fatalf("unexpected AssumeRole Authorization headers: %v", assumeRoleAuths)
+	}
+}
+
+func TestDoRequestWithRetry_NoSleepOnFinalAttempt(t *testing.T) {
+	attempts := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+
+	sleeps := 0
+	c := newHttpClient(srv.URL, &tokenProvider{mu: &sync.Mutex{}, token: "tok"})
+	c.retryDelay = func() time.Duration {
+		sleeps++
+		return time.Millisecond
+	}
+
+	req, err := http.NewRequest("GET", srv.URL+"/retry", nil)
+	if err != nil {
+		t.Fatalf("NewRequest failed: %v", err)
+	}
+
+	_, err = c.DoRequestWithRetry(req, nil)
+	if err == nil || !strings.Contains(err.Error(), "maximum retries") {
+		t.Fatalf("expected maximum retries error, got %v", err)
+	}
+	if attempts != 30 {
+		t.Fatalf("expected 30 attempts, got %d", attempts)
+	}
+	if sleeps != 29 {
+		t.Fatalf("expected 29 sleeps (no sleep after final attempt), got %d", sleeps)
+	}
+}

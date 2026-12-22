@@ -60,7 +60,7 @@ func WindowsOSDeploymentProgressRead(ctx context.Context, d *schema.ResourceData
 	d.Set("state", "Started")
 
 	tflog.Debug(ctx, "Updated State")
-	resp, err := (*client_windowsos.Client)(c).CreateWindowsDeploymentStatus(d.Get("deployment_id").(string))
+	resp, err := (*client_windowsos.Client)(c).CreateWindowsDeploymentStatusContext(ctx, d.Get("deployment_id").(string))
 	if err != nil {
 		d.SetId(d.Get("deployment_id").(string))
 		d.Set("state", "Failed")

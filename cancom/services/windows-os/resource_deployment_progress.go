@@ -67,7 +67,7 @@ func resourceWindowsOSDeploymentProgressCreate(ctx context.Context, d *schema.Re
 		if err := ctx.Err(); err != nil {
 			return diag.FromErr(err)
 		}
-		resp, err := (*client_windowsos.Client)(c).GetWindowsDeploymentStatus(deployment_id)
+		resp, err := (*client_windowsos.Client)(c).GetWindowsDeploymentStatusContext(ctx, deployment_id)
 		if err != nil {
 			d.Set("status", "Failed")
 			return diag.FromErr(err)

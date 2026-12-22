@@ -229,7 +229,7 @@ func resourceGatewayDelete(ctx context.Context, d *schema.ResourceData, m interf
 	// Warning or errors can be collected in a slice type
 	var diags diag.Diagnostics
 
-	mgwId := d.Get("id").(string)
+	mgwId := d.Id()
 
 	err = (*client_cmsmgw.Client)(c).DeleteGateway(mgwId)
 	if err != nil {

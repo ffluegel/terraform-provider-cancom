@@ -121,15 +121,16 @@ func resourceUserRead(ctx context.Context, d *schema.ResourceData, m interface{}
 		return diag.FromErr(err)
 	}
 
-	policy, err := json.Marshal(resp.Permissions)
-	if err != nil {
-		return diag.FromErr(err)
-	}
-
 	d.Set("username", resp.Username)
 	d.Set("description", resp.Description)
-	if err := d.Set("permissions", string(policy)); err != nil {
-		return diag.FromErr(err)
+	if resp.Permissions != nil {
+		policy, err := json.Marshal(resp.Permissions)
+		if err != nil {
+			return diag.FromErr(err)
+		}
+		if err := d.Set("permissions", string(policy)); err != nil {
+			return diag.FromErr(err)
+		}
 	}
 
 	return diags
@@ -160,16 +161,17 @@ func resourceUserCreate(ctx context.Context, d *schema.ResourceData, m interface
 		return diag.FromErr(err)
 	}
 
-	policyBytes, err := json.Marshal(resp.Permissions)
-	if err != nil {
-		return diag.FromErr(err)
-	}
-
 	d.SetId(resp.Id)
 	d.Set("username", resp.Username)
 	d.Set("description", resp.Description)
-	if err := d.Set("permissions", string(policyBytes)); err != nil {
-		return diag.FromErr(err)
+	if resp.Permissions != nil {
+		policyBytes, err := json.Marshal(resp.Permissions)
+		if err != nil {
+			return diag.FromErr(err)
+		}
+		if err := d.Set("permissions", string(policyBytes)); err != nil {
+			return diag.FromErr(err)
+		}
 	}
 
 	include_credentials := d.Get("include_credentials").(bool)
@@ -228,17 +230,18 @@ func resourceUserUpdate(ctx context.Context, d *schema.ResourceData, m interface
 		return diag.FromErr(err)
 	}
 
-	policyBytes, err := json.Marshal(resp.Permissions)
-	if err != nil {
-		return diag.FromErr(err)
-	}
-
 	d.SetId(id)
 
 	d.Set("username", resp.Username)
 	d.Set("description", resp.Description)
-	if err := d.Set("permissions", string(policyBytes)); err != nil {
-		return diag.FromErr(err)
+	if resp.Permissions != nil {
+		policyBytes, err := json.Marshal(resp.Permissions)
+		if err != nil {
+			return diag.FromErr(err)
+		}
+		if err := d.Set("permissions", string(policyBytes)); err != nil {
+			return diag.FromErr(err)
+		}
 	}
 
 	return diags
