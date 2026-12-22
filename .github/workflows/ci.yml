@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -67,3 +67,12 @@ jobs:
 
       - name: Validate documentation
         run: make validate-docs
+
+      - name: Check generated docs are up to date
+        run: |
+          make generate-docs
+          if [ -n "$(git status --porcelain docs/)" ]; then
+            echo "Documentation is out of date. Run 'make generate-docs' and commit the changes."
+            git diff docs/
+            exit 1
+          fi
